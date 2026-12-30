@@ -1,0 +1,14 @@
+#!/bin/bash
+# periodic tasks of Zuluru, every minute: it knows by itself what is due.
+# The zone of Zuluru is the one of the system (Confconsole, or timedatectl)
+ENV=/var/www/zuluru/config/.env
+zone=$(readlink -f /etc/localtime)
+zone=${zone#/usr/share/zoneinfo/}
+if [[ -e /usr/share/zoneinfo/$zone && $zone =~ ^[A-Za-z0-9_+/-]+$ ]] \
+        && ! grep -qFx "export APP_DEFAULT_TIMEZONE=\"$zone\"" $ENV; then
+    sed -i "s|^export APP_DEFAULT_TIMEZONE=.*|export APP_DEFAULT_TIMEZONE=\"$zone\"|" $ENV
+fi
+host=$(sed -n 's|^export SITE_BASE_URL="https\?://\([^"/]*\).*|\1|p' $ENV)
+cd /var/www/zuluru || exit 1
+exec flock -n /run/turnkey-zuluru.lock \
+    runuser -u www-data -- env HTTP_HOST="$host" php bin/cake.php scheduler >/dev/null 2>&1

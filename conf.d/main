@@ -1,0 +1,100 @@
+#!/bin/bash -ex
+
+# --- versions
+# main branch of 2026-08-10: 29 commits after 3.5.0, with fixes
+COMMIT=0f3584b1366a7daf50c181af62268436bc796790
+COMPOSER=2.11.4
+COMPOSER_SHA256=564e8ef1c09f08d3e3244b652e61379ee5153a8ea014debce0490ac9f81ec8de
+
+WEB=/var/www/zuluru
+SHARE=/usr/local/share/turnkey-zuluru
+LIB=/usr/local/lib/turnkey-zuluru
+DB=zuluru
+DB_PASS=$(mcookie)
+export HOME=/root COMPOSER_ALLOW_SUPERUSER=1 COMPOSER_NO_INTERACTION=1
+
+chmod 755 $LIB/*
+if [[ $FAB_HTTP_PROXY ]]; then
+    export http_proxy=$FAB_HTTP_PROXY https_proxy=$FAB_HTTP_PROXY
+fi
+
+# --- source: the commit is also its checksum
+git init -q $WEB
+git -C $WEB fetch -q --depth 1 https://github.com/Zuluru/Zuluru3.git $COMMIT
+git -C $WEB checkout -q FETCH_HEAD
+[[ $(git -C $WEB rev-parse HEAD) == "$COMMIT" ]]
+echo "$COMMIT" >$SHARE/commit
+cd $WEB
+rm -rf .git .github .travis.yml .editorconfig .gitattributes .gitignore \
+    Dockerfile* docker-compose* phpcs.xml.dist phpunit.xml.dist tests
+patch -p1 --no-backup-if-mismatch <$SHARE/zuluru.patch
+
+# --- libraries: updated list, versions and commits fixed in composer.lock
+curl -fsSL --retry 3 -o /tmp/composer.phar \
+    https://getcomposer.org/download/$COMPOSER/composer.phar
+echo "$COMPOSER_SHA256  /tmp/composer.phar" | sha256sum --check --strict -
+cp $SHARE/composer.json $SHARE/composer.lock .
+php /tmp/composer.phar install --no-dev --prefer-dist --no-progress \
+    --no-scripts --optimize-autoloader
+# upstream applies this one with a development package
+patch -p1 --no-backup-if-mismatch -d vendor/elboletaire/twbs-cake-plugin \
+    <patches/twbs-flashcomponent-php8.patch
+# the web installer is not used, and must not be there
+rm -rf vendor/cakephp-app-installer
+
+mkdir -p logs upload webroot/files tmp/{sessions,tests} \
+    tmp/cache/{models,persistent,views}
+
+# --- configuration
+sed -e "s|{default_baseurl}|https://www.example.com|" \
+    -e "s|{default_host}|localhost|" \
+    -e "s|{default_username}|$DB|" \
+    -e "s|{default_password}|$DB_PASS|" \
+    -e "s|{default_database}|$DB|" \
+    -e "s|{default_salt}|$(mcookie)$(mcookie)|" \
+    -e 's|^export APP_DEFAULT_TIMEZONE=.*|export APP_DEFAULT_TIMEZONE="Etc/UTC"|' \
+    -e 's|^export APP_DEFAULT_LOCALE=.*|export APP_DEFAULT_LOCALE="en"|' \
+    -e 's|^export EMAIL_FROM=.*|export EMAIL_FROM="admin@example.com"|' \
+    config/.env.default >config/.env
+sed -i '/^export SQL_TEST_/d' config/.env
+if grep -q '{default' config/.env; then exit 1; fi
+cp $SHARE/app_local.php config/app_local.php
+chown -R root:root $WEB
+chmod -R u=rwX,go=rX $WEB
+chown root:www-data config/.env
+chmod 640 config/.env
+chown -R www-data:www-data logs tmp upload webroot/files
+
+# --- database
+service mariadb start
+# Zuluru asks the database for times in the zone of the site
+mariadb-tzinfo-to-sql /usr/share/zoneinfo 2>/dev/null | mariadb mysql
+set +x
+mariadb <<EOF
+CREATE DATABASE \`$DB\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER '$DB'@'localhost' IDENTIFIED BY '$DB_PASS';
+GRANT ALL PRIVILEGES ON \`$DB\`.* TO '$DB'@'localhost';
+FLUSH PRIVILEGES;
+EOF
+set -x
+runuser -u www-data -- env HTTP_HOST=www.example.com \
+    php bin/cake.php migrations migrate >/tmp/migrate.log 2>&1 \
+    || { tail -50 /tmp/migrate.log; exit 1; }
+if mariadb -Ne "SELECT 1 FROM $DB.phinxlog WHERE end_time IS NULL" | grep -q 1; then
+    exit 1
+fi
+php $SHARE/places.php
+ZULURU_PASS=turnkey ZULURU_MAIL=admin@example.com \
+    ZULURU_URL=https://www.example.com php $SHARE/admin.php
+service mariadb stop
+
+# --- web server
+a2dissite 000-default
+a2enmod rewrite headers
+a2ensite zuluru
+apache2ctl configtest
+
+# --- no traces of the build
+find logs tmp -type f -delete
+rm -rf /tmp/composer.phar /tmp/migrate.log /root/.composer /root/.cache/composer \
+    /root/.config/composer

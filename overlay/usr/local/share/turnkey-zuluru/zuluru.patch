@@ -1,0 +1,286 @@
+diff --git a/config/Migrations/20240417223514_ConvertTranslationsToShadowStrategy.php b/config/Migrations/20240417223514_ConvertTranslationsToShadowStrategy.php
+index 1503e4d..1d4e2a9 100644
+--- a/config/Migrations/20240417223514_ConvertTranslationsToShadowStrategy.php
++++ b/config/Migrations/20240417223514_ConvertTranslationsToShadowStrategy.php
+@@ -71,7 +71,7 @@ class ConvertTranslationsToShadowStrategy extends AbstractMigration
+ 				$column = $schema->getColumn($fieldName);
+ 				$newTable
+ 					->addColumn($fieldName, $column['type'], [
+-						'limit' => $column['length'],
++						'limit' => $fieldName === 'short_name' ? max(16, (int)$column['length']) : $column['length'],
+ 						'default' => $column['default'],
+ 						'null' => true,
+ 					]);
+diff --git a/config/Seeds/AffiliatesPeopleSeed.php b/config/Seeds/AffiliatesPeopleSeed.php
+index 29b0814..c3244f5 100755
+--- a/config/Seeds/AffiliatesPeopleSeed.php
++++ b/config/Seeds/AffiliatesPeopleSeed.php
+@@ -10,7 +10,7 @@ class AffiliatesPeopleSeed extends AbstractSeed {
+ 	 *
+ 	 * @return void
+ 	 */
+-	public function run() {
++	public function run(): void {
+ 		$data = [
+ 			[
+ 				'affiliate_id' => 1,
+diff --git a/config/Seeds/AffiliatesSeed.php b/config/Seeds/AffiliatesSeed.php
+index 210251e..e1961c3 100755
+--- a/config/Seeds/AffiliatesSeed.php
++++ b/config/Seeds/AffiliatesSeed.php
+@@ -25,7 +25,7 @@ class AffiliatesSeed extends AbstractSeed {
+ 	 *
+ 	 * @return void
+ 	 */
+-	public function run() {
++	public function run(): void {
+ 		$table = $this->table('affiliates');
+ 		$table->insert($this->data())->save();
+ 	}
+diff --git a/config/Seeds/BadgesSeed.php b/config/Seeds/BadgesSeed.php
+index 6083a7d..3ac654b 100755
+--- a/config/Seeds/BadgesSeed.php
++++ b/config/Seeds/BadgesSeed.php
+@@ -169,7 +169,7 @@ class BadgesSeed extends AbstractSeed {
+ 	 *
+ 	 * @return void
+ 	 */
+-	public function run() {
++	public function run(): void {
+ 		$table = $this->table('badges');
+ 		$table->insert($this->data())->save();
+ 	}
+diff --git a/config/Seeds/CountriesSeed.php b/config/Seeds/CountriesSeed.php
+index a3a83cd..510a071 100755
+--- a/config/Seeds/CountriesSeed.php
++++ b/config/Seeds/CountriesSeed.php
+@@ -26,7 +26,7 @@ class CountriesSeed extends AbstractSeed {
+ 	 *
+ 	 * @return void
+ 	 */
+-	public function run() {
++	public function run(): void {
+ 		$table = $this->table('countries');
+ 		$table->insert($this->data())->save();
+ 	}
+diff --git a/config/Seeds/DaysSeed.php b/config/Seeds/DaysSeed.php
+index 15a2924..095f052 100755
+--- a/config/Seeds/DaysSeed.php
++++ b/config/Seeds/DaysSeed.php
+@@ -57,7 +57,7 @@ class DaysSeed extends AbstractSeed {
+ 	 *
+ 	 * @return void
+ 	 */
+-	public function run() {
++	public function run(): void {
+ 		$table = $this->table('days');
+ 		$table->insert($this->data())->save();
+ 	}
+diff --git a/config/Seeds/EventTypesSeed.php b/config/Seeds/EventTypesSeed.php
+index 7646aee..48903eb 100755
+--- a/config/Seeds/EventTypesSeed.php
++++ b/config/Seeds/EventTypesSeed.php
+@@ -48,7 +48,7 @@ class EventTypesSeed extends AbstractSeed {
+ 	 *
+ 	 * @return void
+ 	 */
+-	public function run() {
++	public function run(): void {
+ 		$table = $this->table('event_types');
+ 		$table->insert($this->data())->save();
+ 	}
+diff --git a/config/Seeds/GroupsPeopleSeed.php b/config/Seeds/GroupsPeopleSeed.php
+index b8b5ab5..a1ab575 100755
+--- a/config/Seeds/GroupsPeopleSeed.php
++++ b/config/Seeds/GroupsPeopleSeed.php
+@@ -10,7 +10,7 @@ class GroupsPeopleSeed extends AbstractSeed {
+ 	 *
+ 	 * @return void
+ 	 */
+-	public function run() {
++	public function run(): void {
+ 		$data = [
+ 			[
+ 				'person_id' => 1,
+diff --git a/config/Seeds/I18nSeed.php b/config/Seeds/I18nSeed.php
+index c4eba41..ffe4eea 100755
+--- a/config/Seeds/I18nSeed.php
++++ b/config/Seeds/I18nSeed.php
+@@ -13,7 +13,7 @@ class I18nSeed extends AbstractSeed {
+ 	 *
+ 	 * @return void
+ 	 */
+-	public function run() {
++	public function run(): void {
+ 		$table = $this->table('i18n');
+ 
+ 		// Generate i18n table entries for all known locales
+diff --git a/config/Seeds/MembershipTypesSeed.php b/config/Seeds/MembershipTypesSeed.php
+index 04c3a9b..646b59b 100755
+--- a/config/Seeds/MembershipTypesSeed.php
++++ b/config/Seeds/MembershipTypesSeed.php
+@@ -60,7 +60,7 @@ class MembershipTypesSeed extends AbstractSeed {
+ 	 *
+ 	 * @return void
+ 	 */
+-	public function run() {
++	public function run(): void {
+ 		$table = $this->table('membership_types');
+ 		$table->insert($this->data())->save();
+ 	}
+diff --git a/config/Seeds/NoticesSeed.php b/config/Seeds/NoticesSeed.php
+index d2ff1dd..d96c040 100755
+--- a/config/Seeds/NoticesSeed.php
++++ b/config/Seeds/NoticesSeed.php
+@@ -170,7 +170,7 @@ class NoticesSeed extends AbstractSeed {
+ 	 *
+ 	 * @return void
+ 	 */
+-	public function run() {
++	public function run(): void {
+ 		$table = $this->table('notices');
+ 		$table->insert($this->data())->save();
+ 	}
+diff --git a/config/Seeds/PeopleSeed.php b/config/Seeds/PeopleSeed.php
+index f464007..5a397f7 100755
+--- a/config/Seeds/PeopleSeed.php
++++ b/config/Seeds/PeopleSeed.php
+@@ -10,7 +10,7 @@ class PeopleSeed extends AbstractSeed {
+ 	 *
+ 	 * @return void
+ 	 */
+-	public function run() {
++	public function run(): void {
+ 		\Cake\I18n\FrozenDate::setToStringFormat('yyyy-MM-dd');
+ 
+ 		$data = [
+diff --git a/config/Seeds/PluginsSeed.php b/config/Seeds/PluginsSeed.php
+index b32ad2c..3c9a241 100755
+--- a/config/Seeds/PluginsSeed.php
++++ b/config/Seeds/PluginsSeed.php
+@@ -55,7 +55,7 @@ class PluginsSeed extends AbstractSeed {
+ 	 *
+ 	 * @return void
+ 	 */
+-	public function run() {
++	public function run(): void {
+ 		$table = $this->table('plugins');
+ 		$table->insert($this->data())->save();
+ 	}
+diff --git a/config/Seeds/ProvincesSeed.php b/config/Seeds/ProvincesSeed.php
+index 858851d..fb2b13b 100755
+--- a/config/Seeds/ProvincesSeed.php
++++ b/config/Seeds/ProvincesSeed.php
+@@ -209,7 +209,7 @@ class ProvincesSeed extends AbstractSeed {
+ 	 *
+ 	 * @return void
+ 	 */
+-	public function run() {
++	public function run(): void {
+ 		$table = $this->table('provinces');
+ 		$table->insert($this->data())->save();
+ 	}
+diff --git a/config/Seeds/RegionsSeed.php b/config/Seeds/RegionsSeed.php
+index f465449..deef7a7 100755
+--- a/config/Seeds/RegionsSeed.php
++++ b/config/Seeds/RegionsSeed.php
+@@ -32,7 +32,7 @@ class RegionsSeed extends AbstractSeed {
+ 	 *
+ 	 * @return void
+ 	 */
+-	public function run() {
++	public function run(): void {
+ 		$table = $this->table('regions');
+ 		$table->insert($this->data())->save();
+ 	}
+diff --git a/config/Seeds/RosterRolesSeed.php b/config/Seeds/RosterRolesSeed.php
+index 9c0ca46..cf66479 100755
+--- a/config/Seeds/RosterRolesSeed.php
++++ b/config/Seeds/RosterRolesSeed.php
+@@ -120,7 +120,7 @@ class RosterRolesSeed extends AbstractSeed {
+ 	 *
+ 	 * @return void
+ 	 */
+-	public function run() {
++	public function run(): void {
+ 		$table = $this->table('roster_roles');
+ 		$table->insert($this->data())->save();
+ 	}
+diff --git a/config/Seeds/SettingsSeed.php b/config/Seeds/SettingsSeed.php
+index c6d6093..2ac914b 100755
+--- a/config/Seeds/SettingsSeed.php
++++ b/config/Seeds/SettingsSeed.php
+@@ -11,7 +11,7 @@ class SettingsSeed extends AbstractSeed {
+ 	 *
+ 	 * @return void
+ 	 */
+-	public function run() {
++	public function run(): void {
+ 		// All of these can be changed through the various "Configuration -> Settings" pages of Zuluru.
+ 		// Easier to change them there than mess about with this file.
+ 		$data = [
+diff --git a/config/Seeds/StatTypesSeed.php b/config/Seeds/StatTypesSeed.php
+index 77908c6..5c4526f 100755
+--- a/config/Seeds/StatTypesSeed.php
++++ b/config/Seeds/StatTypesSeed.php
+@@ -3979,7 +3979,7 @@ class StatTypesSeed extends AbstractSeed {
+ 	 *
+ 	 * @return void
+ 	 */
+-	public function run() {
++	public function run(): void {
+ 		$table = $this->table('stat_types');
+ 		$table->insert($this->data())->save();
+ 	}
+diff --git a/config/Seeds/UserGroupsSeed.php b/config/Seeds/UserGroupsSeed.php
+index 72f1cc4..c2370fe 100755
+--- a/config/Seeds/UserGroupsSeed.php
++++ b/config/Seeds/UserGroupsSeed.php
+@@ -62,7 +62,7 @@ class UserGroupsSeed extends AbstractSeed {
+ 	 *
+ 	 * @return void
+ 	 */
+-	public function run() {
++	public function run(): void {
+ 		$table = $this->table('user_groups');
+ 		$table->insert($this->data())->save();
+ 	}
+diff --git a/config/Seeds/UsersSeed.php b/config/Seeds/UsersSeed.php
+index 374e3c2..289c3cd 100755
+--- a/config/Seeds/UsersSeed.php
++++ b/config/Seeds/UsersSeed.php
+@@ -11,7 +11,7 @@ class UsersSeed extends AbstractSeed {
+ 	 *
+ 	 * @return void
+ 	 */
+-	public function run() {
++	public function run(): void {
+ 		Configure::write('new_admin_password', $password = \App\Controller\UsersController::_password(16));
+ 		$hasher = new \Cake\Auth\DefaultPasswordHasher();
+ 		$data = [
+diff --git a/config/Seeds/WaiversSeed.php b/config/Seeds/WaiversSeed.php
+index d3ff3a5..cfc7f99 100755
+--- a/config/Seeds/WaiversSeed.php
++++ b/config/Seeds/WaiversSeed.php
+@@ -69,7 +69,7 @@ class WaiversSeed extends AbstractSeed {
+ 	 *
+ 	 * @return void
+ 	 */
+-	public function run() {
++	public function run(): void {
+ 		$table = $this->table('waivers');
+ 		$table->insert($this->data())->save();
+ 	}
+diff --git a/src/Model/Entity/League.php b/src/Model/Entity/League.php
+index 8a2ceac..99c4d58 100755
+--- a/src/Model/Entity/League.php
++++ b/src/Model/Entity/League.php
+@@ -72,7 +72,7 @@ class League extends Entity {
+ 		}
+ 
+ 		// Add the sport, if there are multiple options
+-		if (!empty($this->sport) && count(Configure::read('options.sport')) > 1) {
++		if (!empty($this->sport) && count((array)Configure::read('options.sport')) > 1) {
+ 			$long_name .= ' ' . Inflector::humanize(__($this->sport));
+ 		}
+ 

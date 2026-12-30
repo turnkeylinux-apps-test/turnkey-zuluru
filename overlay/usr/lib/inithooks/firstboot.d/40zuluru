@@ -1,0 +1,8 @@
+#!/bin/bash -e
+# set zuluru admin password, email and domain to serve
+
+. /etc/default/inithooks
+
+[ -e "$INITHOOKS_CONF" ] && . "$INITHOOKS_CONF"
+APP_PASS="$APP_PASS" "$INITHOOKS_PATH/bin/zuluru.py" \
+    --email="$APP_EMAIL" --domain="$APP_DOMAIN"

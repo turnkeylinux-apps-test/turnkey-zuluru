@@ -1,0 +1,8 @@
+turnkey-zuluru-19.1.1 (1) turnkey; urgency=low
+
+  * First release, on TurnKey Core 19.1.1.
+
+  * Zuluru 3.5, main branch at commit 0f3584b, with CakePHP 4.6.8 and updated
+    libraries, PHP 8.3 (packages.sury.org) and MariaDB 11.8.
+
+ -- Daniele Lolli (UncleDan) <github@uncledan.it>  Wed, 30 Dec 2026 11:00:00 +0100

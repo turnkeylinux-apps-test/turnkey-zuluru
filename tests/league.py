@@ -1,0 +1,254 @@
+#!/usr/bin/python3
+"""A whole basketball league through the web pages: gym, league, teams, schedule,
+results; the standings must be those computed here."""
+
+import datetime
+import html
+import http.cookiejar
+import os
+import re
+import ssl
+import subprocess
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from html.parser import HTMLParser
+
+BASE = "https://127.0.0.1"
+PASSWORD = os.environ["TKL_TEST_APP_PASS"]
+TAG = datetime.datetime.now().strftime("%d%H%M%S")
+TEAMS = [f"{n} {TAG}" for n in ("Aquile", "Falchi", "Gufi", "Merli")]
+# points of the two teams in the six games: also a very close one and a rout
+SCORES = [(78, 64), (81, 79), (55, 102), (70, 69), (66, 88), (91, 47)]
+
+
+def fail(text):
+    print("league:", text, file=sys.stderr)
+    sys.exit(1)
+
+
+class Forms(HTMLParser):
+    def __init__(self, page):
+        super().__init__()
+        self.forms, self.cur, self.select, self.area = [], None, None, None
+        self.feed(page)
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "form":
+            self.cur = {"action": a.get("action"), "method": a.get("method", "get").lower(), "f": []}
+            self.forms.append(self.cur)
+        elif self.cur is None:
+            return
+        elif tag == "input" and a.get("name"):
+            kind = a.get("type", "text")
+            if kind in ("submit", "button", "file") or (kind in ("checkbox", "radio") and "checked" not in a):
+                return
+            self.cur["f"].append((a["name"], a.get("value") or ""))
+        elif tag == "select":
+            self.select = {"name": a.get("name"), "value": [], "all": [], "multiple": "multiple" in a}
+        elif tag == "option" and self.select is not None:
+            self.select["all"].append(a.get("value") or "")
+            if "selected" in a:
+                self.select["value"].append(a.get("value") or "")
+        elif tag == "textarea":
+            self.area = [a.get("name"), ""]
+
+    def handle_endtag(self, tag):
+        if tag == "form":
+            self.cur = None
+        elif tag == "select" and self.select:
+            s, self.select = self.select, None
+            if self.cur is not None and s["name"]:
+                values = s["value"] or ([] if s["multiple"] else s["all"][:1])
+                self.cur["f"] += [(s["name"], v) for v in values]
+        elif tag == "textarea" and self.area:
+            if self.cur is not None and self.area[0]:
+                self.cur["f"].append(tuple(self.area))
+            self.area = None
+
+    def handle_data(self, data):
+        if self.area:
+            self.area[1] += data
+
+
+class Browser:
+    def __init__(self):
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        self.op = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ctx),
+            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+    def get(self, url, data=None):
+        url = urllib.parse.urljoin(BASE, html.unescape(url))
+        try:
+            r = self.op.open(url, urllib.parse.urlencode(data).encode() if data is not None else None, timeout=60)
+            return r.status, r.geturl(), r.read().decode("utf8", "replace")
+        except urllib.error.HTTPError as e:
+            return e.code, url, e.read().decode("utf8", "replace")
+
+    def page(self, url):
+        code, _, page = self.get(url)
+        if code != 200:
+            fail(f"{url}: {code}")
+        return page
+
+    def send(self, page, url, field, values, want=None):
+        """fill in the form with that field and send it"""
+        form = next((f for f in Forms(page).forms
+                     if f["method"] == "post" and any(field in n for n, _ in f["f"])), None)
+        if form is None:
+            fail(f"{url}: no form with {field}: {messages(page)}")
+        data = [x for x in form["f"] if x[0] not in values]
+        for k, v in values.items():
+            data += [(k, x) for x in v] if isinstance(v, list) else [(k, v)]
+        code, where, page = self.get(form["action"] or url, data)
+        if code != 200 or (want and want not in html.unescape(page)):
+            fail(f"{url}: {code} {where} {messages(page)}")
+        return page
+
+    def fill(self, url, field, values, want=None):
+        return self.send(self.page(url), url, field, values, want)
+
+
+def text(page):
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", page))).strip()
+
+
+def messages(page):
+    return [text(m)[:200] for m in re.findall(
+        r'<div[^>]*class="[^"]*(?:alert|error-message|invalid-feedback)[^"]*"[^>]*>(.*?)</div>', page, re.S)][:5]
+
+
+def sql(query):
+    out = subprocess.run(["mariadb", "-N", "-B", "zuluru", "-e", query],
+                         check=True, capture_output=True, text=True).stdout
+    return [line.split("\t") for line in out.splitlines()]
+
+
+def login(password):
+    b = Browser()
+    b.send(b.page("/users/login"), "/users/login", "password", {"user_name": "admin", "password": password})
+    return b, "/users/logout" in b.page("/")
+
+
+if login("turnkey")[1]:
+    fail("password of the build accepted")
+web, ok = login(PASSWORD)
+if not ok:
+    fail("admin cannot sign in")
+
+# the profile of the administrator, with an Italian address
+if not sql("SELECT 1 FROM people WHERE id = 1 AND addr_city <> ''"):
+    page = web.page("/people/edit")
+    names = [n for f in Forms(page).forms for n, _ in f["f"]]
+    values = {"first_name": "Prova", "last_name": "Amministratore", "home_phone": "0521 123456",
+              "addr_street": "Via Roma 1", "addr_city": "Parma", "addr_prov": "Parma",
+              "addr_country": "Italy", "addr_postalcode": "43121",
+              "gender": "Prefer not to say", "roster_designation": "Open", "height": "180", "shirt_size": "Mens Large"}
+    values = {k: v for k, v in values.items() if k in names}
+    web.send(page, "/people/edit", "addr_city", values)
+    if not sql("SELECT 1 FROM people WHERE id = 1 AND addr_city = 'Parma'"):
+        fail(f"profile not saved; fields: {names}")
+
+# gym
+gym = f"Palestra {TAG}"
+web.fill("/facilities/add", "location_city", {
+    "name": gym, "code": "PA" + TAG[-1], "sport": "basketball", "location_street": "Via Roma 2",
+    "location_city": "Parma", "location_province": "Parma", "fields[0][num]": "1",
+    "fields[0][sport]": "basketball", "fields[0][indoor]": "1", "fields[0][surface]": "hardwood",
+    "fields[0][rating]": "A"}, "The facility has been saved.")
+field = sql(f"SELECT f.id FROM fields f JOIN facilities a ON a.id = f.facility_id WHERE a.name = '{gym}'")[0][0]
+
+# league already started: three past Mondays, two games each
+today = datetime.date.today()
+last = today - datetime.timedelta(days=today.weekday() or 7)
+days = [last - datetime.timedelta(weeks=w) for w in (2, 1, 0)]
+league = f"Lega Basket {TAG}"
+web.fill("/leagues/add", "sport", {
+    "tie_breakers[]": ["hth", "pm", "gf"], "name": league, "sport": "basketball", "season": "Winter",
+    "sotg_questions": "none", "numeric_sotg": "0", "display_sotg": "coordinator_only",
+    "expected_max_score": "110", "divisions[0][name]": "Serie A",
+    "divisions[0][open]": str(days[0] - datetime.timedelta(days=7)),
+    "divisions[0][close]": str(today + datetime.timedelta(days=60)),
+    "divisions[0][roster_deadline]": str(today + datetime.timedelta(days=30)),
+    "divisions[0][ratio_rule]": "co-ed", "divisions[0][schedule_type]": "roundrobin",
+    "divisions[0][current_round]": "1", "divisions[0][days][_ids][]": "1"}, "The league has been saved.")
+row = sql(f"SELECT l.id, d.id, l.sport FROM leagues l JOIN divisions d ON d.league_id = l.id WHERE l.name = '{league}'")
+if not row or row[0][2] != "basketball":
+    fail(f"league not saved with its name: {row}")
+div = row[0][1]
+
+for name in TEAMS:
+    web.fill(f"/teams/add?division={div}", "shirt_colour",
+             {"name": name, "shirt_colour": "blue", "division_id": div}, "The team has been saved.")
+ids = {i: n for i, n in sql(f"SELECT id, name FROM teams WHERE division_id = {div}")}
+if sorted(ids.values()) != sorted(TEAMS):
+    fail(f"teams: {ids}")
+for url in ("/teams", "/teams/letter?letter=A", f"/divisions/view?division={div}"):
+    web.page(url)
+
+# times of the gym: the pages are tried in the container test of the recipe, the
+# rows are enough for the schedule
+for day in days:
+    for start, end in (("18:00", "19:45"), ("20:00", "21:45")):
+        sql(f"INSERT INTO game_slots (field_id, game_date, game_start, game_end, assigned)"
+            f" VALUES ({field}, '{day}', '{start}', '{end}', 0);"
+            f" INSERT INTO divisions_gameslots (division_id, game_slot_id) VALUES ({div}, LAST_INSERT_ID())")
+
+# schedule: everybody against everybody
+url = f"/schedules/add?division={div}"
+page = web.fill(url, "_options[type]", {"_options[type]": "fullround", "_options[publish]": "1"})
+page = web.send(page, url, "_options", {"_options[start_date]": str(days[0])}) \
+    if "_options[start_date]" in page else page
+web.send(page, url, "_options", {})
+games = sql("SELECT g.id, g.home_team_id, g.away_team_id, s.game_date, g.published FROM games g"
+            f" JOIN game_slots s ON s.id = g.game_slot_id WHERE g.division_id = {div} ORDER BY s.game_date, s.game_start")
+pairs = {frozenset(g[1:3]) for g in games}
+if len(games) != 6 or len(pairs) != 6 or any(g[4] != "1" for g in games) \
+        or any(len({t for g in games if g[3] == str(d) for t in g[1:3]}) != 4 for d in days):
+    fail(f"schedule: {games}")
+
+# results
+table = {i: {"W": 0, "L": 0, "P": 0, "GF": 0, "GA": 0} for i in ids}
+for (game, home, away, _, _), (a, b) in zip(games, SCORES):
+    web.fill(f"/games/edit?game={game}", "home_score",
+             {"home_score": str(a), "away_score": str(b), "status": "normal"}, "The game has been saved.")
+    for team, mine, other in ((home, a, b), (away, b, a)):
+        t = table[team]
+        t["W"] += mine > other
+        t["L"] += mine < other
+        t["P"] += 2 * (mine > other)
+        t["GF"] += mine
+        t["GA"] += other
+
+# standings: rank by points, then head to head cannot be told apart here in a
+# tie of three, so only the order by points is checked, and all the numbers
+page = text(web.page(f"/divisions/standings?division={div}"))
+print(page[page.find("GF") - 60:][:420])
+order = []
+for team, t in table.items():
+    m = re.search(re.escape(ids[team]) + r" (\d+) (\d+) (\d+) (?:(\d+) )?(\d+) (\d+) (\d+) (-?\d+)", page)
+    if not m:
+        fail(f"{ids[team]} not in the standings")
+    won, lost, tied, _, points, made, against, diff = m.groups()
+    got = tuple(map(int, (won, lost, tied, points, made, against, diff)))
+    want = (t["W"], t["L"], 0, t["P"], t["GF"], t["GA"], t["GF"] - t["GA"])
+    if got != want:
+        fail(f"{ids[team]}: {got} instead of {want}")
+    order.append((m.start(), t["P"]))
+points = [p for _, p in sorted(order)]
+if points != sorted(points, reverse=True):
+    fail(f"order of the standings: {points}")
+
+# what a visitor sees, and the other pages of the league
+visitor = Browser()
+if "102" not in text(visitor.page(f"/divisions/schedule?division={div}")):
+    fail("results not public")
+for url in (f"/divisions/scores?division={div}", f"/divisions/fields?division={div}",
+            f"/teams/schedule?team={games[0][1]}", f"/games/view?game={games[0][0]}", "/leagues/summary"):
+    web.page(url)
+print("basketball league: 4 teams, 6 games, standings right")

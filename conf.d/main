@@ -78,7 +78,7 @@ FLUSH PRIVILEGES;
 EOF
 set -x
 runuser -u www-data -- env HTTP_HOST=www.example.com \
-    php bin/cake.php migrations migrate >/tmp/migrate.log 2>&1 \
+    php bin/cake.php migrations migrate --no-lock >/tmp/migrate.log 2>&1 \
     || { tail -50 /tmp/migrate.log; exit 1; }
 if mariadb -Ne "SELECT 1 FROM $DB.phinxlog WHERE end_time IS NULL" | grep -q 1; then
     exit 1

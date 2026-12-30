@@ -10,6 +10,8 @@ import re
 import ssl
 import subprocess
 import sys
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -129,9 +131,9 @@ def sql(query):
     return [line.split("\t") for line in out.splitlines()]
 
 
-def login(password):
+def login(password, user="admin"):
     b = Browser()
-    b.send(b.page("/users/login"), "/users/login", "password", {"user_name": "admin", "password": password})
+    b.send(b.page("/users/login"), "/users/login", "password", {"user_name": user, "password": password})
     return b, "/users/logout" in b.page("/")
 
 
@@ -140,6 +142,26 @@ if login("turnkey")[1]:
 web, ok = login(PASSWORD)
 if not ok:
     fail("admin cannot sign in")
+
+def sign_up(first, gender, designation, size):
+    """a player makes the account alone; returns the user name and the number"""
+    user, url, player = first.lower() + TAG, "/users/create_account", Browser()
+    # the browser does not send the fields of the children, hidden for a player
+    page = re.sub(r'name="person\[relatives\][^"]*"', "", player.page(url))
+    time.sleep(16)  # faster than 15 seconds it is taken for a spam program
+    player.send(page, url, "user_name", {
+        "person[first_name]": first, "person[last_name]": "Prova" + TAG,
+        "person[mobile_phone]": "333 1234567", "user_name": user, "new_password": PASSWORD,
+        "confirm_password": PASSWORD, "email": user + "@example.com",
+        "person[addr_street]": "Via Roma 3", "person[addr_city]": "Parma",
+        "person[addr_prov]": "Parma", "person[addr_country]": "Italy",
+        "person[addr_postalcode]": "43121", "person[gender]": gender,
+        "person[roster_designation]": designation, "person[birthdate]": "1990-05-01",
+        "person[height]": "180", "person[shirt_size]": size, "person[skills][1][enabled]": "1",
+        "person[skills][1][year_started]": "2010", "person[skills][1][skill_level]": "5"},
+        "Your account has been created.")
+    return user, sql(f"SELECT p.id FROM people p JOIN users u ON u.id = p.user_id WHERE u.user_name = '{user}'")[0][0]
+
 
 # the profile of the administrator, with an Italian address
 if not sql("SELECT 1 FROM people WHERE id = 1 AND addr_city <> ''"):
@@ -170,7 +192,7 @@ monday = today + datetime.timedelta(days=7 - today.weekday())
 days = [monday + datetime.timedelta(weeks=w) for w in (0, 1, 2)]
 league = f"Lega Basket {TAG}"
 web.fill("/leagues/add", "sport", {
-    "tie_breakers[]": ["hth", "pm", "gf"], "name": league, "sport": "basketball", "season": "Winter",
+    "tie_breakers[]": ["hth", "hthpm", "pm", "gf"], "name": league, "sport": "basketball", "season": "Winter",
     "sotg_questions": "none", "numeric_sotg": "0", "display_sotg": "coordinator_only",
     "expected_max_score": "110", "divisions[0][name]": "Serie A",
     "divisions[0][open]": str(today - datetime.timedelta(days=35)),
@@ -223,8 +245,9 @@ sql(f"UPDATE game_slots SET game_date = game_date - INTERVAL 28 DAY WHERE field_
 # results
 table = {i: {"W": 0, "L": 0, "P": 0, "GF": 0, "GA": 0} for i in ids}
 for (game, home, away, _, _), (a, b) in zip(games, SCORES):
-    web.fill(f"/games/edit?game={game}", "home_score",
-             {"home_score": str(a), "away_score": str(b), "status": "normal"}, "The game has been saved.")
+    if game != games[-1][0]:
+        web.fill(f"/games/edit?game={game}", "home_score",
+                 {"home_score": str(a), "away_score": str(b), "status": "normal"}, "The game has been saved.")
     for team, mine, other in ((home, a, b), (away, b, a)):
         t = table[team]
         t["W"] += mine > other
@@ -233,8 +256,47 @@ for (game, home, away, _, _), (a, b) in zip(games, SCORES):
         t["GF"] += mine
         t["GA"] += other
 
-# standings: rank by points, then head to head cannot be told apart here in a
-# tie of three, so only the order by points is checked, and all the numbers
+# the last game: a woman and a man sign up, become the captains of the two teams and
+# each one enters the result; when they agree it counts without the administrator
+people = {}
+
+
+def new_player(key, *data):
+    people[key] = sign_up(*data)
+
+
+jobs = [threading.Thread(target=new_player, args=x) for x in (
+    (0, "Anna", "Woman", "Woman", "Womens Medium"), (1, "Bruno", "Man", "Open", "Mens Large"))]
+for job in jobs:
+    job.start()
+for job in jobs:
+    job.join()
+if len(people) != 2:
+    fail("players not signed up")
+game, home, away = games[-1][:3]
+score = SCORES[-1]
+for key, team in ((0, home), (1, away)):
+    user, person = people[key]
+    web.fill(f"/people/approve?person={person}", "disposition", {"disposition": "approve"})
+    web.fill(f"/teams/roster_add?team={team}&person={person}", "role", {"role": "captain", "position": "Guard"})
+    captain, ok = login(PASSWORD, user)
+    if not ok:
+        fail(f"{user} cannot sign in")
+    captain.page(f"/teams/roster_accept?team={team}&person={person}")
+    if sql(f"SELECT role, status FROM teams_people WHERE team_id = {team} AND person_id = {person}") != [["captain", "1"]]:
+        fail(f"{user} not in the team")
+    page = captain.page(f"/games/submit_score?game={game}&team={team}")
+    names = [n for f in Forms(page).forms for n, _ in f["f"]]
+    entry = next(n for n in names if n.endswith("[score_for]"))[:-len("[score_for]")]
+    captain.send(page, f"/games/submit_score?game={game}&team={team}", "[score_for]", {
+        entry + "[score_for]": str(score[key]), entry + "[score_against]": str(score[1 - key])})
+    if 'name="Settings' in captain.get("/settings/organization")[2]:
+        fail("a captain can change the settings")
+if sql(f"SELECT home_score, away_score FROM games WHERE id = {game}") != [[str(score[0]), str(score[1])]]:
+    fail(f"result of the captains not accepted: {sql(f'SELECT home_score, away_score, approved_by_id FROM games WHERE id = {game}')}")
+
+# standings: all the numbers, and the order: points, then the games among the teams
+# with the same points (won, then difference)
 page = text(web.page(f"/divisions/standings?division={div}"))
 print(page[page.find("GF") - 60:][:420])
 order = []
@@ -247,10 +309,22 @@ for team, t in table.items():
     want = (t["W"], t["L"], 0, t["P"], t["GF"], t["GA"], t["GF"] - t["GA"])
     if got != want:
         fail(f"{ids[team]}: {got} instead of {want}")
-    order.append((m.start(), t["P"]))
-points = [p for _, p in sorted(order)]
-if points != sorted(points, reverse=True):
-    fail(f"order of the standings: {points}")
+    order.append((m.start(), team))
+
+
+def rank(team):
+    same = {t for t in table if table[t]["P"] == table[team]["P"]}
+    won = diff = 0
+    for (_, home, away, _, _), (a, b) in zip(games, SCORES):
+        if {home, away} <= same and team in (home, away):
+            d = a - b if team == home else b - a
+            won, diff = won + (d > 0), diff + d
+    return -table[team]["P"], -won, -diff
+
+
+shown = [team for _, team in sorted(order)]
+if shown != sorted(table, key=rank):
+    fail(f"order of the standings: {[ids[t] for t in shown]}, not {[ids[t] for t in sorted(table, key=rank)]}")
 
 # what a visitor sees, and the other pages of the league
 visitor = Browser()
@@ -259,4 +333,4 @@ if "102" not in text(visitor.page(f"/divisions/schedule?division={div}")):
 for url in (f"/divisions/scores?division={div}", f"/divisions/fields?division={div}",
             f"/teams/schedule?team={games[0][1]}", f"/games/view?game={games[0][0]}", "/leagues/summary"):
     web.page(url)
-print("basketball league: 4 teams, 6 games, standings right")
+print("basketball league: 4 teams, 6 games, standings right, last result by the two captains")

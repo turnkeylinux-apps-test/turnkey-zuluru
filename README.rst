@@ -17,6 +17,7 @@ of that:
      which have known security faults. The changes are in
      ``/usr/local/share/turnkey-zuluru`` (zuluru.patch, composer.json,
      composer.lock).
+   - Scores up to 299: upstream stops at 99, too few for basketball.
    - Italy and its provinces added to Canada and the United States.
    - Periodic tasks run by /etc/cron.d/turnkey-zuluru. The time zone of Zuluru
      follows the one of the system.

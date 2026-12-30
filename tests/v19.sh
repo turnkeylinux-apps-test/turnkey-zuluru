@@ -18,7 +18,7 @@ for hook in 20regen-zuluru-secrets 40zuluru; do
     grep -q "\[$hook\] successfully completed" /var/log/inithooks.log || fail "$hook"
 done
 grep -qF -- "$TKL_TEST_APP_PASS" /var/log/inithooks.log && fail "password in the log"
-[[ $(get -o /dev/null -w '%{http_code}' $base/) == 200 ]] || fail "home page"
+[[ $(get -o /dev/null -w '%{http_code}' $base/users/login) == 200 ]] || fail "login page"
 
 # versions
 [[ $(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;') == 8.3 ]] || fail "PHP of the command line"

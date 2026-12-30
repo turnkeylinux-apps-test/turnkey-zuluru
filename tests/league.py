@@ -163,16 +163,17 @@ web.fill("/facilities/add", "location_city", {
     "fields[0][rating]": "A"}, "The facility has been saved.")
 field = sql(f"SELECT f.id FROM fields f JOIN facilities a ON a.id = f.facility_id WHERE a.name = '{gym}'")[0][0]
 
-# league already started: three past Mondays, two games each
+# three Mondays, two games each: the schedule is made for the coming ones, then the
+# games are moved back by four weeks to enter the results
 today = datetime.date.today()
-last = today - datetime.timedelta(days=today.weekday() or 7)
-days = [last - datetime.timedelta(weeks=w) for w in (2, 1, 0)]
+monday = today + datetime.timedelta(days=7 - today.weekday())
+days = [monday + datetime.timedelta(weeks=w) for w in (0, 1, 2)]
 league = f"Lega Basket {TAG}"
 web.fill("/leagues/add", "sport", {
     "tie_breakers[]": ["hth", "pm", "gf"], "name": league, "sport": "basketball", "season": "Winter",
     "sotg_questions": "none", "numeric_sotg": "0", "display_sotg": "coordinator_only",
     "expected_max_score": "110", "divisions[0][name]": "Serie A",
-    "divisions[0][open]": str(days[0] - datetime.timedelta(days=7)),
+    "divisions[0][open]": str(today - datetime.timedelta(days=35)),
     "divisions[0][close]": str(today + datetime.timedelta(days=60)),
     "divisions[0][roster_deadline]": str(today + datetime.timedelta(days=30)),
     "divisions[0][ratio_rule]": "co-ed", "divisions[0][schedule_type]": "roundrobin",
@@ -191,13 +192,18 @@ if sorted(ids.values()) != sorted(TEAMS):
 for url in ("/teams", "/teams/letter?letter=A", f"/divisions/view?division={div}"):
     web.page(url)
 
-# times of the gym: the pages are tried in the container test of the recipe, the
-# rows are enough for the schedule
-for day in days:
-    for start, end in (("18:00", "19:45"), ("20:00", "21:45")):
-        sql(f"INSERT INTO game_slots (field_id, game_date, game_start, game_end, assigned)"
-            f" VALUES ({field}, '{day}', '{start}', '{end}', 0);"
-            f" INSERT INTO divisions_gameslots (division_id, game_slot_id) VALUES ({div}, LAST_INSERT_ID())")
+# times of the gym, open to this division
+for start, end in (("18:00", "19:45"), ("20:00", "21:45")):
+    url = f"/game_slots/add?field={field}"
+    page = web.fill(url, "game_start", {
+        "game_start": start, "game_end": end, "game_date": str(days[0]), "days[]": "1",
+        "weeks": "3", "divisions[_ids][]": div})
+    if "confirm" in page and "game_start" in page:
+        web.send(page, url, "game_start", {})
+slots = sql(f"SELECT s.game_date, s.game_start FROM game_slots s JOIN divisions_gameslots d"
+            f" ON d.game_slot_id = s.id WHERE d.division_id = {div}")
+if len(slots) != 6 or {x[0] for x in slots} != {str(d) for d in days}:
+    fail(f"times of the gym: {slots} {messages(page)}")
 
 # schedule: everybody against everybody
 url = f"/schedules/add?division={div}"
@@ -211,6 +217,8 @@ pairs = {frozenset(g[1:3]) for g in games}
 if len(games) != 6 or len(pairs) != 6 or any(g[4] != "1" for g in games) \
         or any(len({t for g in games if g[3] == str(d) for t in g[1:3]}) != 4 for d in days):
     fail(f"schedule: {games}")
+
+sql(f"UPDATE game_slots SET game_date = game_date - INTERVAL 28 DAY WHERE field_id = {field}")
 
 # results
 table = {i: {"W": 0, "L": 0, "P": 0, "GF": 0, "GA": 0} for i in ids}
